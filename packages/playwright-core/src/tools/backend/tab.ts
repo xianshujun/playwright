@@ -223,8 +223,12 @@ export class Tab extends EventEmitter<TabEventsInterface> {
     for (const message of await Tab.collectConsoleMessages(this.page))
       this._handleConsoleMessage(message);
     const requests = await this.page.requests().catch(() => []);
-    for (const request of requests.filter(r => r.existingResponse() || r.failure()))
-      this._addRequest(request);
+    // The live listener may have recorded requests while we awaited the page history.
+    const recorded = new Set(this._requests.map(entry => entry.request));
+    for (const request of requests) {
+      if (!recorded.has(request) && (request.existingResponse() || request.failure()))
+        this._addRequest(request);
+    }
     for (const initPage of this.context.config.browser?.initPage || []) {
       try {
         const { default: func } = require(initPage);

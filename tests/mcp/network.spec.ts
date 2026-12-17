@@ -171,6 +171,38 @@ test('browser_network_requests numbers requests with stable indexes', { annotati
   });
 });
 
+test('browser_network_requests lists each popup request once', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-mcp/issues/1912' } }, async ({ client, server }) => {
+  server.setContent('/ping', 'pong', 'text/plain');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.EMPTY_PAGE } });
+  await client.callTool({
+    name: 'browser_run_code_unsafe',
+    arguments: {
+      code: `async page => {
+        page.context().once('page', popup => {
+          // Complete a live request before the popup replays its request history.
+          const requests = popup.requests.bind(popup);
+          popup.requests = async () => {
+            await popup.evaluate(async () => { await fetch('${server.PREFIX}/ping'); });
+            return requests();
+          };
+        });
+        await page.evaluate(() => { window.open('about:blank'); });
+      }`,
+    },
+  });
+  await client.callTool({ name: 'browser_tabs', arguments: { action: 'select', index: 1 } });
+  const initial = parseResponse(await client.callTool({ name: 'browser_network_requests' }));
+  expect(initial.result).toBe(`1. [GET] ${server.PREFIX}/ping => [200] OK`);
+
+  // A second request to the same URL must still get its own index.
+  await client.callTool({ name: 'browser_evaluate', arguments: { function: `async () => { await fetch('${server.PREFIX}/ping'); }` } });
+  const response = parseResponse(await client.callTool({ name: 'browser_network_requests' }));
+  expect(response.result.split('\n')).toEqual([
+    `1. [GET] ${server.PREFIX}/ping => [200] OK`,
+    `2. [GET] ${server.PREFIX}/ping => [200] OK`,
+  ]);
+});
+
 test('browser_network_requests all option', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-mcp/issues/1909' } }, async ({ client, server }) => {
   server.setContent('/api/page1', 'page1', 'text/plain');
   server.setContent('/api/page2', 'page2', 'text/plain');
